@@ -122,7 +122,7 @@ end, fillZones)
 zoneMenu:SetPoint("RIGHT", groupMenu, "LEFT", -8, 0)
 frame.zoneMenu = zoneMenu
 
--- Character: all of them (added together) or one, by name and realm, in its class color
+-- Character: all of them (added together) or one, by name, in its class color
 local function isChar(k) return k == ns.db.stats.char end
 local function setChar(k) ns.db.stats.char = k; refresh() end
 local function charText(key)
@@ -1163,7 +1163,7 @@ local function refreshDeaths()
         b.nameText:SetText(killerText(d))
         b.count:SetText(date("%d %b", d.t))
         local place = d.map and mapName(d.map) or "Unknown place"
-        local who = d.char and (" · " .. (d.char:match("^(.-) %- ") or d.char)) or "" -- the character, on All
+        local who = d.char and (" · " .. d.char) or "" -- the character, on All
         b.sub:SetText(("%s · level %s%s"):format(place, d.level or "?", who))
         b.each:SetText(date("%H:%M", d.t))
         b:SetPicked(d == pickedDeath)

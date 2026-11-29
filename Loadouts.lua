@@ -32,6 +32,23 @@ end
 L.UNSAVED = "unsaved" -- lo.ignored[slot]: not saved (an older loadout's bars 6 to 8), not ignored by you
 local UNSAVED = L.UNSAVED
 function L.ignores(lo, slot) return (lo.ignored and lo.ignored[slot]) ~= nil or slot > (lo.lastSlot or L.SLOTS) end
+-- Empty slots: loading clears them, unless lo.leaveEmpty (the loadout's "Clear empty slots when loading" is off; absent
+-- means on, as before). lo.emptySlots[slot] = "leave" or "clear" overrides that for one empty slot; a filled slot has none.
+function L.leavesEmpty(lo, slot)
+    if lo.actions[slot] then return false end
+    local o = lo.emptySlots and lo.emptySlots[slot]
+    if o then return o == "leave" end
+    return lo.leaveEmpty == true
+end
+-- Whether loading lo leaves slot as you have it: ignored, or an empty slot it leaves
+function L.leaves(lo, slot) return L.ignores(lo, slot) or L.leavesEmpty(lo, slot) end
+-- drops the overrides of slots that hold something now
+local function tidyEmpty(lo)
+    for slot in pairs(lo.emptySlots or {}) do
+        if lo.actions[slot] then lo.emptySlots[slot] = nil end
+    end
+    if lo.emptySlots and not next(lo.emptySlots) then lo.emptySlots = nil end
+end
 local ACCOUNT_MACROS = MAX_ACCOUNT_MACROS or 120 -- character macros come after the general ones
 local CHARACTER_MACROS = MAX_CHARACTER_MACROS or 18
 -- interface settings: CVars in the Game and Combat categories, not graphics, sound, network or debug ones
@@ -190,10 +207,12 @@ function L.save(name, id)
             if ignored and L.isSlot(slot) then kept = kept + 1 end
         end
         lo.rules = old.rules
+        lo.leaveEmpty, lo.emptySlots = old.leaveEmpty, copy(old.emptySlots)
         lo.off = copy(old.off) -- a part that's off stays as it was
         if lo.off and lo.off.actions then
             lo.actions, lo.lastSlot, lo.ignored, kept = copy(old.actions), old.lastSlot, copy(old.ignored), 0
         end
+        tidyEmpty(lo) -- a slot it now fills loads what it holds
         for _, part in ipairs({"macros", "bindings", "cvars"}) do
             if lo.off and lo.off[part] then lo[part] = copy(old[part]) end
         end
@@ -306,11 +325,11 @@ function L.apply(lo, parts, characterSet)
     if parts.actions then
         local pending = {}
         for slot, name in pairs(L.pending() or {}) do -- an ignored slot's waiting spell keeps waiting
-            if L.ignores(lo, slot) then pending[slot] = name end
+            if L.leaves(lo, slot) then pending[slot] = name end
         end
         for _, slot in ipairs(L.slots()) do
             local a = lo.actions[slot]
-            if L.ignores(lo, slot) then -- never touched
+            if L.leaves(lo, slot) then -- never touched
             elseif lo.backup and unplaceable(slot) then -- left as it is
             elseif not a then
                 clearSlot(slot)
@@ -346,7 +365,7 @@ function L.apply(lo, parts, characterSet)
             end
         end
         for slot, name in pairs(lo.pending or {}) do -- a backup's spells that were still waiting, if the slot's free
-            if not (L.ignores(lo, slot) or GetActionInfo(slot)) then pending[slot] = name end
+            if not (L.leaves(lo, slot) or GetActionInfo(slot)) then pending[slot] = name end
         end
         ns.db.loadouts.pending[charKey()] = next(pending) and pending or nil
         if lo.pending then L.fillPending() end -- a restored spell may have been learned since
@@ -418,6 +437,12 @@ function L.load(lo, parts, characterSet)
     backup.name, backup.backup, backup.parts = "Before " .. lo.name, true, {}
     -- the slots this load leaves, a restore leaves too: past what either the backup or lo holds
     backup.ignored = copy(lo.ignored)
+    for _, slot in ipairs(L.slots()) do -- and the empty slots it leaves
+        if L.leavesEmpty(lo, slot) then
+            backup.ignored = backup.ignored or {}
+            backup.ignored[slot] = backup.ignored[slot] or true
+        end
+    end
     backup.lastSlot = math.min(backup.lastSlot or L.SLOTS, lo.lastSlot or L.SLOTS)
     if backup.lastSlot == L.SLOTS then backup.lastSlot = nil end
     backup.bindingSet = GetCurrentBindingSet and GetCurrentBindingSet() -- a restore puts the set back too
@@ -456,13 +481,15 @@ local function nowHolds(slot)
     return kind and kind .. ":" .. tostring(id)
 end
 function L.preview(lo)
-    local p = {changed = {}, waiting = {}, changes = 0, waits = 0, ignores = 0}
+    local p = {changed = {}, waiting = {}, changes = 0, waits = 0, ignores = 0, leaves = 0}
     local macros = {} -- loading the macros makes these (none while its Macros are off: a missing one isn't placed)
     for _, m in ipairs(L.partOn(lo, "macros") and lo.macros or {}) do macros[m.name] = true end
     for _, slot in ipairs(L.slots()) do
         local a, holds = lo.actions[slot], nil
         if L.ignores(lo, slot) then
             holds, p.ignores = nowHolds(slot), p.ignores + 1 -- loading leaves it
+        elseif L.leavesEmpty(lo, slot) then
+            holds, p.leaves = nowHolds(slot), p.leaves + 1 -- an empty slot loading leaves
         elseif a and a.type == "spell" then
             local _, id = L.spellInfo(a.name or a.id)
             if id and known(id) then
@@ -648,6 +675,7 @@ function L.setSlot(lo, slot, action)
     track(lo)
     widen(lo, slot)
     lo.actions[slot] = action
+    tidyEmpty(lo)
 end
 -- Clear: the slots load as empty; an ignored slot (or one not saved) stays so, holding nothing
 function L.clearSlots(lo, slots)
@@ -656,7 +684,12 @@ function L.clearSlots(lo, slots)
             track(lo) -- only a real change counts as an edit
             lo.actions[slot] = nil
         end
+        if lo.emptySlots and lo.emptySlots[slot] then -- a cleared slot follows the loadout's tick
+            track(lo)
+            lo.emptySlots[slot] = nil
+        end
     end
+    tidyEmpty(lo)
 end
 function L.swapSlots(lo, a, b)
     if a == b then return end
@@ -664,6 +697,7 @@ function L.swapSlots(lo, a, b)
     widen(lo, a)
     widen(lo, b)
     lo.actions[a], lo.actions[b] = lo.actions[b], lo.actions[a]
+    tidyEmpty(lo)
 end
 
 -- Bindings: key bound to command (replacing its key old, if given; a third key replaces the second). A key bound to
@@ -738,6 +772,28 @@ function L.setIgnored(lo, slots, on)
         end
     end
     if not next(lo.ignored) then lo.ignored = nil end
+end
+
+-- The loadout's "Clear empty slots when loading"; the overrides that now say the same go
+function L.setLeaveEmpty(lo, leave)
+    if (lo.leaveEmpty == true) == leave then return end
+    track(lo)
+    lo.leaveEmpty = leave or nil
+    for slot, o in pairs(lo.emptySlots or {}) do
+        if (o == "leave") == leave then lo.emptySlots[slot] = nil end
+    end
+    tidyEmpty(lo)
+end
+-- Each empty slot in slots: loading leaves it (leave) or clears it, overriding the loadout's own choice when it differs
+function L.setEmptyLeft(lo, slots, leave)
+    track(lo)
+    for _, slot in ipairs(slots) do
+        if L.isSlot(slot) and not lo.actions[slot] then
+            lo.emptySlots = lo.emptySlots or {}
+            lo.emptySlots[slot] = (leave ~= (lo.leaveEmpty == true)) and (leave and "leave" or "clear") or nil
+        end
+    end
+    tidyEmpty(lo)
 end
 
 -- Settings: only ones the loadout already holds. 0/1 stay 0/1, numbers stay numbers. Returns true, or nil and why.
@@ -966,7 +1022,8 @@ function L.export(lo)
     local out = {}
     encode({name = lo.name, class = lo.class, className = lo.className, from = lo.from, created = lo.created,
         actions = lo.actions, macros = lo.macros, bindings = lo.bindings, cvars = lo.cvars, bars = lo.bars,
-        anyClass = lo.anyClass, ignored = lo.ignored, rules = lo.rules, lastSlot = lo.lastSlot, off = lo.off}, out)
+        anyClass = lo.anyClass, ignored = lo.ignored, rules = lo.rules, lastSlot = lo.lastSlot, off = lo.off,
+        leaveEmpty = lo.leaveEmpty, emptySlots = lo.emptySlots}, out)
     return (needsKU3(lo) and PREFIX3 or needsKU2(lo) and PREFIX2 or PREFIX) .. table.concat(out)
 end
 
@@ -1060,6 +1117,17 @@ local function check(t)
         end
         if not next(lo.ignored) then lo.ignored = nil end
     end
+    -- empty slots loading leaves; versions before this ignore them and clear those slots
+    if t.leaveEmpty ~= nil and type(t.leaveEmpty) ~= "boolean" then return nil end
+    lo.leaveEmpty = t.leaveEmpty or nil
+    if t.emptySlots ~= nil then
+        if type(t.emptySlots) ~= "table" or not size(t.emptySlots, L.MAX_SLOT) then return nil end
+        lo.emptySlots = {}
+        for slot, o in pairs(t.emptySlots) do
+            if not (barSlot(slot) and (o == "leave" or o == "clear")) then return nil end
+            lo.emptySlots[slot] = o
+        end
+    end
     if t.rules ~= nil then -- each rule checked field by field; their ids are given on import
         if type(t.rules) ~= "table" or size(t.rules, L.MAX_RULES) ~= #t.rules then return nil end
         lo.rules = {}
@@ -1132,6 +1200,7 @@ local function check(t)
             lo.bars[i] = on
         end
     end
+    tidyEmpty(lo)
     return lo
 end
 
@@ -1349,11 +1418,12 @@ tinsert(ns.onLoad, 1, function(root)
     for _, part in ipairs({"backups", "pending"}) do
         for guid in pairs(type(loadouts[part]) == "table" and loadouts[part] or {}) do recorded.guids[guid] = true end
     end
-    for key in pairs(type(kills) == "table" and kills or {}) do recorded.names[key] = true end
+    for key in pairs(type(kills) == "table" and kills or {}) do -- as they'll be keyed once joined (ns.rekey)
+        recorded.names[type(key) == "string" and key:match(ns.REALM) or key] = true
+    end
 end)
 local function knownBefore()
-    return recorded.guids[charKey() or "?"] or ns.stats and ns.stats.myKey and recorded.names[ns.stats.myKey()]
-        or false
+    return recorded.guids[charKey() or "?"] or recorded.names[ns.charKey()] or false
 end
 -- a new character's rule loads by itself only when it's still fresh: no XP, no earlier record
 local function fresh() return not knownBefore() and (UnitXP("player") or 0) == 0 end

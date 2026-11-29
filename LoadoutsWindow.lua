@@ -239,6 +239,10 @@ for _, bar in ipairs(BARS) do
             b.cross:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
         end
         b.cross:Hide()
+        b.dash = b:CreateFontString(nil, "OVERLAY", "GameFontDisableLarge") -- an empty slot loading leaves
+        b.dash:SetPoint("CENTER")
+        b.dash:SetText("–")
+        b.dash:Hide()
         -- a macro's name at the slot's bottom, as the action bars show it
         b.macroName = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmallOutline")
         b.macroName:SetPoint("BOTTOMLEFT", 1, 1)
@@ -246,10 +250,11 @@ for _, bar in ipairs(BARS) do
         b.macroName:SetWordWrap(false)
         b.slot, b.label = slot, ("%s, slot %d"):format(bar[2], i)
         b:SetScript("OnEnter", function(self)
-            if not (self.what or self.changed or self.editable or self.ignored) then return end
+            if not (self.what or self.changed or self.editable or self.ignored or self.left) then return end
             local lines = {self.label}
             if self.macro then lines[#lines + 1] = "A macro: loading puts your macro of this name here." end
             if self.ignored then lines[#lines + 1] = "Ignored: loading leaves this slot as it is." end
+            if self.left then lines[#lines + 1] = "Left empty: loading leaves what you have in this slot." end
             if self.waiting then lines[#lines + 1] = "You don't know it yet: it goes on when you learn it." end
             if self.changed then lines[#lines + 1] = self.what and "Loading puts it on your bar." or "Loading empties this slot." end
             if self.editable then -- LoadoutsEditor.lua
@@ -640,6 +645,8 @@ local function showBars(lo, editable)
                 b.icon:SetDesaturated(b.waiting == true or b.ignored == true)
                 b.icon:SetAlpha((b.waiting or b.ignored) and 0.45 or 1)
                 b.cross:SetShown(b.ignored == true)
+                b.left = not b.ignored and L.leavesEmpty(lo, slot) or nil
+                b.dash:SetShown(b.left == true)
             end
         end
     end
@@ -648,6 +655,10 @@ local function showBars(lo, editable)
     if p.ignores > 0 then
         text = text .. (" %s: loading leaves %s."):format(count(p.ignores, "slot is crossed out", "slots are crossed out"),
             p.ignores == 1 and "it" or "them")
+    end
+    if p.leaves > 0 then
+        text = text .. (" %s: loading leaves what you have there."):format(count(p.leaves, "empty slot has a dash",
+            "empty slots have a dash"))
     end
     local _, class = UnitClass("player")
     if lo.class and class and lo.class ~= class and not lo.anyClass then

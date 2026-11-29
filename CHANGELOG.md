@@ -1,5 +1,40 @@
 # Changelog
 
+## v1.13 (2026-11-29)
+
+### Character notes
+
+- New Block > Chat: hides a player's chat everywhere without the ignore list, and they can't tell.
+- Their hidden lines go to the notes window's new Filtered chat page, newest first, by person. The newest 500 are kept.
+- Clear on the Filtered chat page asks first; unblocking someone keeps their lines.
+- A Chat block alone doesn't set off the group and whisper warnings.
+- Guild notes work again now that the game hides the realm.
+- A note shared before and after the realm change is taken back from every character it went out under.
+
+### Kill stats
+
+- No kill XP on mob tooltips at max level; tick Show kill XP at max level to keep it.
+- Rested bonus XP no longer counts toward a kill's XP.
+- Characters split by the realm change are joined again.
+- Old Kureq Stats kills add to a character's kills instead of replacing them; a failed import keeps them for next time.
+
+### Loadouts
+
+- A loadout, a bar or a slot can leave what you have in its empty slots instead of clearing them.
+- Clearing a slot or a bar drops its empty-slot choice, so it follows the loadout's tick.
+
+### Delete items
+
+- Deletion counts split by the realm change are joined again.
+
+### Macros
+
+- Macro history split by the realm change is joined again.
+
+### Mail rules
+
+- A rule to your own name with a realm typed is skipped again.
+
 ## v1.12.1 (2026-11-13)
 
 ### Loadouts

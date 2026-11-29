@@ -70,11 +70,11 @@ took: damage by school and by source.
 
 ### On tooltips
 
-- **Kill XP:** a mob's tooltip shows your average XP from it at the same level difference and group size.
+- **Kill XP:** a mob's tooltip shows your average XP from it at the same level difference and group size. It's left off at max level unless you turn on Show kill XP at max level.
 - **Kills to level:** how many more of that mob take you to your next level.
 - **Drop chances:** with **Track loot** on, what it drops, counted per corpse.
 
-**Settings** (`/ku stats settings`): Show kill XP on mob tooltips, Print each kill to chat, Show a recap when you
+**Settings** (`/ku stats settings`): Show kill XP on mob tooltips, Show kill XP at max level, Print each kill to chat, Show a recap when you
 die, Show kills to level, Track loot, and buttons to clear loot data or all kill stats.
 
 ## Delete items
@@ -127,9 +127,13 @@ you've noted, liked (4 or 5 stars) and want to avoid (0 to 2 stars).
 - **Dungeons together:** the dungeons you ran with them, how many times and when last, recorded on their note by
   itself (or added by hand).
 - **Warnings:** a chat line and the raid warning sound when someone you rated 2 stars or less, or blocked, joins your
-  group or whispers you.
+  group or whispers you. A Chat block alone doesn't count.
 - **Block:** from the right-click menu, block their group invites, guild invites, trades and duels, each on its own.
   They're declined for you, with a chat line if you want one.
+- **Mute their chat:** Block > **Chat** hides what they say in guild, officer, say, yell, emotes, whispers, party, raid,
+  instance and channels, without the ignore list (they aren't told). Raid warnings still show.
+- **Filtered chat:** the notes window's **Filtered chat** tab keeps the hidden lines (the newest 500), newest first, for
+  everyone or one person. **Clear** deletes them. Unmuting someone keeps their lines.
 
 ### Guild notes
 

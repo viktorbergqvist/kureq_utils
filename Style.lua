@@ -377,3 +377,6 @@ screenWatch:SetScript("OnEvent", function()
         if not (ns.db and restore(frame, ns.db)) then fit(frame, frame:GetWidth(), frame:GetHeight()) end
     end
 end)
+
+-- for companion addons (KureqBis): Core.lua made the KureqUtils table, Style.lua loads right after it
+KureqUtils.Style = St

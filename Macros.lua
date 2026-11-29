@@ -6,7 +6,7 @@
 -- name in one scope aren't changed here. Within Blizzard's slots (120 account, 18 character), 16 letters of name and
 -- 255 characters of text. The game keeps the macros; Kureq Utils keeps their history (KureqUtilsDB.macros.history):
 -- what each macro was before every save, rename, move and delete, the newest 20 per macro, account macros under
--- "account" and character ones under the character ("Name - Realm"), so a deleted macro can be put back.
+-- "account" and character ones under the character (ns.charKey), so a deleted macro can be put back.
 local _, ns = ...
 ns.AddModule("macros", "Macros",
     "Make and edit your macros, from ready-made ones for your class; drag them to your bars or copy them into a loadout.")
@@ -25,18 +25,13 @@ ns.defaults.macros = {replaceBlizzard = false, wrap = true}
 -- History -----------------------------------------------------------------------------------------------------------
 
 M.KEEP = 20
-local function charKey()
-    local name = NameUtil and NameUtil.FormatUnitNameForDisplay and NameUtil.FormatUnitNameForDisplay("player")
-    if not name or (issecretvalue ~= nil and issecretvalue(name)) then name = UnitName("player") end
-    return (name or "?") .. " - " .. (GetRealmName() or "?")
-end
 -- The history of account (or this character's) macros: name -> its versions, newest first. Saved data is checked
 -- as it's read: anything that isn't a list of versions is dropped.
 local function bucket(account)
     local db = ns.db and ns.db.macros
     if type(db) ~= "table" then return {} end
     if type(db.history) ~= "table" then db.history = {} end
-    local key = account and "account" or charKey()
+    local key = account and "account" or ns.charKey()
     local b = db.history[key]
     if type(b) ~= "table" then
         b = {}
@@ -64,6 +59,23 @@ local function remember(m, what)
     b[m.name] = list
 end
 M.remember = remember -- SmartMacros.lua keeps its macros' versions too
+-- Two lists of versions as one: newest first, exact copies once, the newest KEEP
+local function join(a, b)
+    local out = {}
+    for _, list in ipairs({type(a) == "table" and a or {}, type(b) == "table" and b or {}}) do
+        for _, v in ipairs(list) do
+            local dup = type(v) ~= "table"
+            for _, w in ipairs(out) do
+                dup = dup or (v.name == w.name and v.icon == w.icon and v.body == w.body and v.time == w.time
+                    and v.what == w.what)
+            end
+            if not dup then out[#out + 1] = v end
+        end
+    end
+    table.sort(out, function(x, y) return (tonumber(x.time) or 0) > (tonumber(y.time) or 0) end)
+    while #out > M.KEEP do table.remove(out) end
+    return out
+end
 -- A macro's history goes with it to its new name or scope (merged by time with any already there)
 local function carry(fromAccount, fromName, toAccount, toName)
     if fromName == toName and not fromAccount == not toAccount then return end
@@ -71,12 +83,16 @@ local function carry(fromAccount, fromName, toAccount, toName)
     local list = from[fromName]
     if not list then return end
     from[fromName] = nil
-    local into = type(to[toName]) == "table" and to[toName] or {}
-    for _, v in ipairs(list) do into[#into + 1] = v end
-    table.sort(into, function(x, y) return (tonumber(x.time) or 0) > (tonumber(y.time) or 0) end)
-    while #into > M.KEEP do table.remove(into) end
-    to[toName] = into
+    to[toName] = join(to[toName], list)
 end
+-- once: each character's history from under "Name - Realm" (ns.REALM) joins its history under the name
+table.insert(ns.onLoad, function(root)
+    ns.rekey(type(root.macros.history) == "table" and root.macros.history, ns.REALM, function(a, b)
+        if type(a) ~= "table" or type(b) ~= "table" then return type(a) == "table" and a or b end
+        for name, list in pairs(b) do a[name] = join(a[name], list) end
+        return a
+    end)
+end)
 -- The deleted macros of a scope that have history: {name, versions}, the last deleted first
 function M.deleted(account)
     local live, out = {}, {}

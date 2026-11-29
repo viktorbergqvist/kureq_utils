@@ -6,12 +6,12 @@ ns.AddModule("stats", "Kill stats", "Every mob you kill for experience, with gra
 local tinsert = table.insert
 local S = {} -- shared with the window (StatsWindow.lua)
 ns.stats = S
--- Settings are account-wide in KureqUtilsDB.stats, and so are the kills: KureqUtilsDB.killStats["Name - Realm"] =
--- {name, realm, class, kills, byLevel, byHour, mobs}, one per character, so the window shows any character or all
--- of them. S.mine is the character you're on. KureqStatsDB (per character, from when Kureq Stats was its own addon)
--- is only read once, to move its kills here.
-ns.defaults.stats = {tooltip = true, chat = true, loot = true, toLevel = true, filter = "all", zone = 0, char = "all",
-    recap = true}
+-- Settings are account-wide in KureqUtilsDB.stats, and so are the kills: KureqUtilsDB.killStats[name] =
+-- {name, class, kills, byLevel, byHour, mobs, deaths}, one per character (ns.charKey), so the window shows any
+-- character or all of them. S.mine is the character you're on. KureqStatsDB (per character, from when Kureq Stats
+-- was its own addon) is only read once, to move its kills here.
+ns.defaults.stats = {tooltip = true, tooltipAtCap = false, chat = true, loot = true, toLevel = true, filter = "all",
+    zone = 0, char = "all", recap = true}
 local seen = {} -- mob name -> level, from the last time the target, mouseover or a nameplate showed it
 
 local function secret(v) return issecretvalue ~= nil and issecretvalue(v) end
@@ -41,6 +41,14 @@ local function xpPattern(fmt)
     return "^" .. p
 end
 local KILL = xpPattern(COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience.")
+-- The kill's own XP: the message's total includes a rested bonus ("(+65 exp Rested bonus)"), or lost XP from a
+-- penalty ("(-65 exp ... penalty)"); a group bonus ("(+7 exp group bonus)", or after the rested one) is the kill's own.
+-- shortcut: matches the enUS wording; other locales keep the rested bonus in.
+local function killXp(msg, total)
+    local sign, n, what = msg:match("%(([%+%-]?)(%d+) exp ([^,%)]*)")
+    if not n or what == "group bonus" then return total end
+    return sign == "-" and total + tonumber(n) or total - tonumber(n)
+end
 
 
 -- Group kills split the XP (with a bonus for 3+ members), so every kill keeps the group size it was made in
@@ -195,16 +203,17 @@ S.expectedXp = expectedXp
 
 -- How many kills giving xp each take you to your next level; nil at the level cap, for no XP, or with it turned off.
 -- shortcut: rested XP isn't counted, so while rested it's fewer kills than this says.
+local function atCap() return UnitLevel("player") >= (GetMaxPlayerLevel and GetMaxPlayerLevel() or MAX_PLAYER_LEVEL or 60) end
 function S.killsToLevel(xp)
     if not (ns.db.stats.toLevel and xp and xp > 0) then return nil end
-    local cap = GetMaxPlayerLevel and GetMaxPlayerLevel() or MAX_PLAYER_LEVEL or 60
     local left = UnitXPMax("player") - UnitXP("player")
-    if UnitLevel("player") >= cap or left <= 0 then return nil end
+    if atCap() or left <= 0 then return nil end
     return math.ceil(left / xp)
 end
 
 local function onTooltipUnit(tip)
     if not (ns.db and ns.db.stats.tooltip and ns.IsOn("stats")) then return end
+    if atCap() and not ns.db.stats.tooltipAtCap then return end
     local _, unit = tip:GetUnit()
     if not unit or secret(unit) or not UnitExists(unit) or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
     local name, level = UnitName(unit), UnitLevel(unit)
@@ -388,48 +397,57 @@ function S.fillDungeons(db)
     end
 end
 
--- this character's name as the game shows it (Forever's two-part names joined) and its realm
-local function myKey()
-    local name = NameUtil and NameUtil.FormatUnitNameForDisplay and NameUtil.FormatUnitNameForDisplay("player")
-    if not name or secret(name) then name = UnitName("player") end
-    local realm = GetRealmName()
-    return name .. " - " .. realm, name, realm
-end
-S.myKey = myKey
-
-tinsert(ns.onLoad, function(root)
-    root.killStats = type(root.killStats) == "table" and root.killStats or {}
-    local key, name, realm = myKey()
-    local me = root.killStats[key] or {}
-    root.killStats[key] = me
-    me.name, me.realm, me.class = name, realm, select(2, UnitClass("player"))
-    for _, t in ipairs({"kills", "byLevel", "byHour", "mobs", "deaths"}) do me[t] = me[t] or {} end
-    S.primeDeaths() -- a recap from before (the session before) isn't a new death
-    -- What Kureq Stats kept on this character moves here once, with its settings and the window's filters
-    local old = type(KureqStatsDB) == "table" and KureqStatsDB
-    if old and old.kills then
-        for _, t in ipairs({"kills", "byLevel", "byHour", "mobs"}) do
-            for k, v in pairs(old[t] or {}) do me[t][k] = v end
-        end
-        me.zonesFilled = me.zonesFilled or old.zonesFilled
-        for _, k in ipairs({"tooltip", "chat", "filter", "zone"}) do
-            if old[k] ~= nil then root.stats[k] = old[k] end
-        end
-        KureqStatsDB = {movedTo = "KureqUtilsDB.killStats"}
-    end
-    -- kills from before group sizes were kept count as solo (user decision): key them like new solo kills
+-- The once-only fixes of one character's kills: kills from before group sizes were kept count as solo (user decision),
+-- keyed like new solo kills; then dungeons and zones are filled in
+local function fixUp(c)
     local ungrouped = {}
-    for k, r in pairs(me.kills) do
+    for k, r in pairs(c.kills) do
         if not r.group then ungrouped[k] = r end
     end
     for k, r in pairs(ungrouped) do
-        me.kills[k], r.group = nil, 1
-        me.kills[k .. "|1"] = r
+        c.kills[k], r.group = nil, 1
+        local into = c.kills[k .. "|1"]
+        if into then into.count, into.xp = into.count + r.count, into.xp + r.xp else c.kills[k .. "|1"] = r end
     end
+    if not c.dungeonsFilled then S.fillDungeons(c) end
+    if not c.zonesFilled then S.fillZones(c) end
+end
+
+tinsert(ns.onLoad, function(root)
+    root.killStats = type(root.killStats) == "table" and root.killStats or {}
+    ns.rekey(root.killStats, ns.REALM, S.join) -- every character's "Name - Realm" entries, joined under the name
+    root.stats.char = type(root.stats.char) == "string" and root.stats.char:match(ns.REALM) or root.stats.char
+    local key = ns.charKey()
+    local me = root.killStats[key] or {}
+    root.killStats[key] = me
+    me.name, me.realm, me.class = key, nil, select(2, UnitClass("player"))
+    for _, t in ipairs({"kills", "byLevel", "byHour", "mobs", "deaths"}) do me[t] = me[t] or {} end
+    S.primeDeaths() -- a recap from before (the session before) isn't a new death
+    -- What Kureq Stats kept on this character moves here once, with its settings and the window's filters. It adds to
+    -- the kills already under the name (a same-named character on another realm), each side fixed up first.
+    local old = type(KureqStatsDB) == "table" and KureqStatsDB
+    if old and old.kills then
+        fixUp(me)
+        local ok, joined = xpcall(function() -- on a copy: if anything fails, Kureq Stats keeps them as they were
+            local from = {zonesFilled = old.zonesFilled}
+            for _, t in ipairs({"kills", "byLevel", "byHour", "mobs"}) do from[t] = CopyTable(old[t] or {}) end
+            fixUp(from)
+            return S.join(me, from)
+        end, geterrorhandler())
+        if ok then
+            joined.name, joined.class = key, me.class
+            me = joined
+            root.killStats[key] = me
+            for _, k in ipairs({"tooltip", "chat", "filter", "zone"}) do
+                if old[k] ~= nil then root.stats[k] = old[k] end
+            end
+            KureqStatsDB = {movedTo = "KureqUtilsDB.killStats"}
+        end
+    end
+    fixUp(me)
     for _, c in pairs(root.killStats) do -- every character's, as the window shows them all
         if type(c) == "table" and not c.dungeonsFilled then S.fillDungeons(c) end
     end
-    if not me.zonesFilled then S.fillZones(me) end
     S.mine = me
 end)
 
@@ -455,6 +473,35 @@ local function addLoot(into, t)
 end
 local function lowest(a, b) if a and b then return math.min(a, b) end return a or b end
 local function highest(a, b) if a and b then return math.max(a, b) end return a or b end
+-- adds character c's kills, totals and mobs into into, leaving c's own tables as they are
+local function addChar(into, c)
+    for key, r in pairs(c.kills or {}) do
+        local m = into.kills[key]
+        if m then m.count, m.xp = m.count + r.count, m.xp + r.xp
+        else into.kills[key] = {name = r.name, level = r.level, diff = r.diff, group = r.group, map = r.map,
+            hidden = r.hidden, approxZone = r.approxZone, count = r.count, xp = r.xp} end
+    end
+    for _, t in ipairs({"byLevel", "byHour"}) do
+        for k, v in pairs(c[t] or {}) do
+            local b = into[t][k] or {zones = {}}
+            into[t][k] = b
+            addBucket(b, v)
+            for map, z in pairs(v.zones or {}) do
+                b.zones[map] = b.zones[map] or {}
+                addBucket(b.zones[map], z)
+            end
+        end
+    end
+    for name, mob in pairs(c.mobs or {}) do
+        local m = into.mobs[name] or {spots = {}, zones = {}}
+        into.mobs[name] = m
+        for _, spot in ipairs(mob.spots or {}) do m.spots[#m.spots + 1] = spot end
+        for map, n in pairs(mob.zones or {}) do m.zones[map] = (m.zones[map] or 0) + n end
+        m.min, m.gmin, m.first = lowest(m.min, mob.min), lowest(m.gmin, mob.gmin), lowest(m.first, mob.first)
+        m.max, m.gmax, m.last = highest(m.max, mob.max), highest(m.gmax, mob.gmax), highest(m.last, mob.last)
+        m.loot, m.skin = addLoot(m.loot, mob.loot), addLoot(m.skin, mob.skin)
+    end
+end
 function S.view()
     local chars = ns.db.killStats
     if ns.db.stats.char ~= "all" then return chars[ns.db.stats.char] or S.mine end
@@ -465,32 +512,7 @@ function S.view()
             for k, v in pairs(d) do copy[k] = v end
             all.deaths[#all.deaths + 1] = copy
         end
-        for key, r in pairs(c.kills) do
-            local m = all.kills[key]
-            if m then m.count, m.xp = m.count + r.count, m.xp + r.xp
-            else all.kills[key] = {name = r.name, level = r.level, diff = r.diff, group = r.group, map = r.map,
-                hidden = r.hidden, count = r.count, xp = r.xp} end
-        end
-        for _, t in ipairs({"byLevel", "byHour"}) do
-            for k, v in pairs(c[t]) do
-                local b = all[t][k] or {zones = {}}
-                all[t][k] = b
-                addBucket(b, v)
-                for map, z in pairs(v.zones or {}) do
-                    b.zones[map] = b.zones[map] or {}
-                    addBucket(b.zones[map], z)
-                end
-            end
-        end
-        for name, mob in pairs(c.mobs) do
-            local m = all.mobs[name] or {spots = {}, zones = {}}
-            all.mobs[name] = m
-            for _, spot in ipairs(mob.spots or {}) do m.spots[#m.spots + 1] = spot end
-            for map, n in pairs(mob.zones or {}) do m.zones[map] = (m.zones[map] or 0) + n end
-            m.min, m.gmin, m.first = lowest(m.min, mob.min), lowest(m.gmin, mob.gmin), lowest(m.first, mob.first)
-            m.max, m.gmax, m.last = highest(m.max, mob.max), highest(m.gmax, mob.gmax), highest(m.last, mob.last)
-            m.loot, m.skin = addLoot(m.loot, mob.loot), addLoot(m.skin, mob.skin)
-        end
+        addChar(all, c)
     end
     return all
 end
@@ -664,6 +686,25 @@ function S.onDeath()
     if S.refresh then S.refresh() end
 end
 
+-- One character saved under two keys (ns.rekey): a's and b's kills, deaths and mobs as one new entry, within the
+-- caps (a and b stay as they are). A back-fill that one of them still lacks runs again on both; filled data has
+-- nothing for it to move.
+function S.join(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return type(a) == "table" and a or b end
+    local into = {name = a.name or b.name, class = a.class or b.class, zonesFilled = a.zonesFilled and b.zonesFilled,
+        dungeonsFilled = a.dungeonsFilled and b.dungeonsFilled, kills = {}, byLevel = {}, byHour = {}, mobs = {}, deaths = {}}
+    for _, c in ipairs({a, b}) do
+        addChar(into, c)
+        for _, d in ipairs(c.deaths or {}) do into.deaths[#into.deaths + 1] = d end
+    end
+    table.sort(into.deaths, function(x, y) return (tonumber(x.t) or 0) < (tonumber(y.t) or 0) end)
+    while #into.deaths > MAX_DEATHS do table.remove(into.deaths, 1) end
+    for _, mob in pairs(into.mobs) do
+        while #mob.spots > 300 do table.remove(mob.spots, 1) end
+    end
+    return into
+end
+
 local events = CreateFrame("Frame")
 for _, e in ipairs({"CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
     "NAME_PLATE_UNIT_ADDED", "LOOT_READY", "LOOT_OPENED", "UNIT_SPELLCAST_SUCCEEDED", "PLAYER_DEAD"}) do
@@ -680,7 +721,7 @@ events:SetScript("OnEvent", function(_, event, arg, _, spellID)
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
         if secret(arg) then return end
         local name, xp = arg:match(KILL)
-        if name then record(name, tonumber(xp)) end
+        if name then record(name, killXp(arg, tonumber(xp))) end
         if name and ns.db.stats.loot and C_Timer then -- the corpse's loot flag can come a moment after its death
             C_Timer.After(1, function() if ns.db.stats.loot and ns.IsOn("stats") then S.checkEmpty("target") end end)
         end
@@ -699,6 +740,9 @@ S.category = category
 ns.Checkbox(panel, "Show kill XP on mob tooltips", "Your average XP from that mob at the same level difference and group "
     .. "size, or an estimate (~) from the Classic XP formula until you have one.",
     function() return ns.db.stats.tooltip end, function(v) ns.db.stats.tooltip = v end)
+ns.Checkbox(panel, "Show kill XP at max level", "Off: no kill XP line on mob tooltips once you're at the level cap, "
+    .. "where kills give no XP.", function() return ns.db.stats.tooltipAtCap end,
+    function(v) ns.db.stats.tooltipAtCap = v end)
 ns.Checkbox(panel, "Print each kill to chat", "Mob, level, XP gained and its running totals after every kill.",
     function() return ns.db.stats.chat end, function(v) ns.db.stats.chat = v end)
 ns.Checkbox(panel, "Show a recap when you die", "A small window with the last hits you took: damage by school, by "

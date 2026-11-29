@@ -354,6 +354,27 @@ for slot, b in pairs(frame.icons) do
                     L.setIgnored(lo, bar, not all)
                     refresh()
                 end)
+                -- empty slots: loading clears them or leaves what you have there, the loadout's choice or the slot's
+                if not (ignored or lo.actions[slot]) then
+                    local left = L.leavesEmpty(lo, slot)
+                    root:CreateButton(left and "Clear this empty slot" or "Leave this empty slot", function()
+                        L.setEmptyLeft(lo, {slot}, not left)
+                        refresh()
+                    end)
+                end
+                local empties, allLeft = {}, true
+                for _, s in ipairs(bar) do
+                    if not (L.ignores(lo, s) or lo.actions[s]) then
+                        empties[#empties + 1] = s
+                        allLeft = allLeft and L.leavesEmpty(lo, s)
+                    end
+                end
+                if #empties > 0 then
+                    root:CreateButton(allLeft and "Clear this bar's empty slots" or "Leave this bar's empty slots", function()
+                        L.setEmptyLeft(lo, empties, not allLeft)
+                        refresh()
+                    end)
+                end
             end)
         else
             drop(slot)
@@ -603,7 +624,15 @@ local partBox = St.Checkbox(partRow, "Load these")
 partBox:SetPoint("LEFT", -4, 0)
 local clearAll = Button(partRow, "Clear all", 90)
 clearAll:SetPoint("RIGHT")
-frame.partRow, frame.partBox, frame.clearAllButton = partRow, partBox, clearAll
+-- Bars only: off, loading leaves what you have in the slots this loadout holds nothing for
+local emptyBox = St.Checkbox(partRow, "Clear empty slots when loading")
+emptyBox:SetPoint("LEFT", 140, 0)
+emptyBox:SetScript("OnClick", function(self)
+    local lo = current()
+    if lo then L.setLeaveEmpty(lo, not self:GetChecked()) end
+    refresh()
+end)
+frame.partRow, frame.partBox, frame.clearAllButton, frame.emptyBox = partRow, partBox, clearAll, emptyBox
 partBox:SetScript("OnClick", function(self)
     local lo = current()
     if lo and PART[shownTab] then L.setPartOn(lo, PART[shownTab], self:GetChecked() and true or false) end
@@ -626,6 +655,8 @@ local function decoratePart(tab, lo, isBackup)
     U.contentScroll:SetPoint("TOPLEFT", 12, shown and -(90 + PART_H) or -90)
     if not shown then return end
     partBox:SetChecked(L.partOn(lo, part))
+    emptyBox:SetShown(part == "actions")
+    emptyBox:SetChecked(not lo.leaveEmpty)
     if not L.partOn(lo, part) then
         summary:SetText("|cffff8040Off: Load and Update from current skip these.|r " .. summary:GetText())
     end

@@ -81,12 +81,11 @@ end
 -- yours, never guild notes. notes.cleared[guild key]: when you cleared guild notes (older ones aren't taken again).
 -- Deletions (and notes made Private) are kept for good as dated markers, so they win over old copies passed along;
 -- they count toward NotesSync.lua's guild caps like notes.
--- The guild key is the guild's name and your realm; nil without a guild.
+-- The guild key is the guild's name (no realm: Forever hides it); nil without a guild.
 function N.guildKey()
     local name = IsInGuild and IsInGuild() and GetGuildInfo("player")
-    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
-    if not name or secret(name) or name == "" or not realm or realm == "" then return nil end
-    return name .. "-" .. realm
+    if not name or secret(name) or name == "" then return nil end
+    return name
 end
 -- your characters, key -> name, this one added
 function N.myChars()
@@ -405,7 +404,8 @@ end
 -- Blocking, per kind (entry.block = {group = true, ...}, only the kinds on): a blocked person's group invites, guild
 -- invites, trade requests and duels are declined and the trades they open closed, with a line in chat. Blizzard's
 -- UIParent registers these events before any addon, so its popup is up and gets hidden.
-N.BLOCKS = {{"group", "Group invites"}, {"guild", "Guild invites"}, {"trade", "Trades"}, {"duel", "Duels"}}
+-- Chat hides their chat lines instead (NotesChat.lua).
+N.BLOCKS = {{"group", "Group invites"}, {"guild", "Guild invites"}, {"trade", "Trades"}, {"duel", "Duels"}, {"chat", "Chat"}}
 function N.blocked(name, kind)
     if not name or secret(name) then return false end
     local entry = N.get(name)
@@ -419,7 +419,7 @@ function N.setBlocked(name, kind, on)
     block[kind] = on or nil
     entry.block = next(block) and block or nil
     N.touch(entry)
-    if N.frame and N.frame:IsShown() then N.open() end -- redraw the window
+    if N.frame and N.frame:IsShown() then N.redraw() end
 end
 
 -- The player's own trade attempt ({name, at}): a trade window with that person within a few seconds is theirs, not
@@ -576,7 +576,7 @@ local function checkDungeon()
         end
     end
     ns.charDB.notesVisit = visit
-    if changed and N.frame and N.frame:IsShown() then N.open() end -- redraw the window
+    if changed and N.frame and N.frame:IsShown() then N.redraw() end
 end
 local dungeonWatch = CreateFrame("Frame")
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE", "PLAYER_LEAVING_WORLD"}) do
@@ -591,10 +591,16 @@ end)
 ns.OnModuleChange("notes", function(on) if on then checkDungeon() end end)
 ns.watch("Notes dungeons", dungeonWatch)
 
--- Group warning: a chat line and the raid-warning sound when a player rated 2 stars or less, or blocked in any way,
--- joins your group (once per player until you leave the group) or whispers you (once per player per 10 minutes).
+-- Group warning: a chat line and the raid-warning sound when a player rated 2 stars or less, or blocked in any way but
+-- Chat (a muted guildmate shouldn't sound it), joins your group (once per player until you leave the group) or whispers
+-- you (once per player per 10 minutes).
 function N.lowRated(entry)
-    return type(entry) == "table" and ((entry.rating ~= nil and entry.rating <= 2) or (type(entry.block) == "table" and next(entry.block) ~= nil))
+    if type(entry) ~= "table" then return false end
+    if entry.rating ~= nil and entry.rating <= 2 then return true end
+    for kind in pairs(type(entry.block) == "table" and entry.block or {}) do
+        if kind ~= "chat" then return true end
+    end
+    return false
 end
 -- "<name> joined your group: <stars> <categories> — <first line>"
 function N.warnText(entry, what)
@@ -689,6 +695,39 @@ tinsert(ns.onLoad, function(root)
             if type(t) ~= "table" then root.notes[section][gkey] = nil end
         end
     end
+    -- once: the guild key was "Guild-Realm"; joined under the guild's name, newer copies win. Only once, as nothing
+    -- writes the old key any more and a guild's own name might have a "-".
+    if not root.notes.guildByName then
+        root.notes.guildByName = true
+        local OLD_GUILD = "^(.+)%-[^%-]+$"
+        local function newer(a, b)
+            if type(a) ~= "table" or type(b) ~= "table" then return type(a) == "table" and a or b end
+            return (tonumber(b.at) or 0) > (tonumber(a.at) or 0) and b or a
+        end
+        ns.rekey(root.notes.guilds, OLD_GUILD, function(a, b)
+            for pkey, byAuthor in pairs(b) do
+                if type(byAuthor) == "table" then
+                    if type(a[pkey]) ~= "table" then a[pkey] = {} end
+                    for akey, rec in pairs(byAuthor) do a[pkey][akey] = newer(a[pkey][akey], rec) end
+                end
+            end
+            return a
+        end)
+        ns.rekey(root.notes.shared, OLD_GUILD, function(a, b)
+            for pkey, rec in pairs(b) do
+                local was = a[pkey]
+                a[pkey] = newer(was, rec)
+                -- the characters each went out under stay, so a later change or deletion reaches every copy
+                local keep, other = a[pkey], a[pkey] == was and rec or was
+                if type(keep) == "table" and type(other) == "table" and type(other.authors) == "table" then
+                    keep.authors = type(keep.authors) == "table" and keep.authors or {}
+                    for akey, name in pairs(other.authors) do keep.authors[akey] = keep.authors[akey] or name end
+                end
+            end
+            return a
+        end)
+        ns.rekey(root.notes.cleared, OLD_GUILD, function(a, b) return math.max(tonumber(a) or 0, tonumber(b) or 0) end)
+    end
     if type(root.notes.categories) ~= "table" then -- the first time: a few to start with
         root.notes.categories, root.notes.nextCategory = {}, 1
         for _, c in ipairs(STARTER) do N.addCategory(c[1], c[2]) end
@@ -702,7 +741,7 @@ ns.Checkbox(panel, "Show notes on tooltips", "A noted player's stars and note on
     function() return ns.db.notes.tooltip end, function(v) ns.db.notes.tooltip = v end)
 ns.Checkbox(panel, "Chat line for blocked requests", "A chat line each time a blocked person's group invite, guild invite, trade or duel is declined.",
     function() return ns.db.notes.blockChat end, function(v) ns.db.notes.blockChat = v end)
-ns.Checkbox(panel, "Warn about low-rated players", "A chat line and the raid warning sound when a player you rated 2 stars or less, or blocked, joins your group or whispers you; for a player you haven't rated, when the guild's notes average 2 stars or less.",
+ns.Checkbox(panel, "Warn about low-rated players", "A chat line and the raid warning sound when a player you rated 2 stars or less, or blocked (Chat alone doesn't count), joins your group or whispers you; for a player you haven't rated, when the guild's notes average 2 stars or less.",
     function() return ns.db.notes.warn end, function(v) ns.db.notes.warn = v end)
 ns.Checkbox(panel, "Share guild notes", "Shares your notes with everyone in your guild who has Kureq Utils, and shows theirs. Tick Private on a note to keep it to yourself.",
     function() return ns.db.notes.share end, function(v)
@@ -714,7 +753,7 @@ StaticPopupDialogs.KUREQUTILS_CLEAR_GUILD_NOTES = {
     OnAccept = function()
         if not (ns.db and ns.IsOn("notes")) then return end
         N.clearGuild()
-        if N.frame and N.frame:IsShown() then N.open() end -- redraw the window
+        if N.frame and N.frame:IsShown() then N.redraw() end
     end,
     timeout = 0, whileDead = true, hideOnEscape = true,
 }

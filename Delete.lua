@@ -209,13 +209,6 @@ local function anyRule(rules, name, tip, unknown)
     return false
 end
 
--- "Name - Realm" with Forever's two-part name joined ("Ku Req - Realm"); UnitName alone gives only the first part
-local function playerKey()
-    local name = NameUtil and NameUtil.FormatUnitNameForDisplay and NameUtil.FormatUnitNameForDisplay("player")
-    if not name or (issecretvalue ~= nil and issecretvalue(name)) then name = UnitName("player") end
-    return fmt("%s - %s", name or "?", GetRealmName and GetRealmName() or "?")
-end
-
 local function resetStats() db.stats = {value = 0, items = 0, deletions = 0, byChar = {}, byItem = {}} end
 tinsert(ns.onLoad, function(root)
     db = root.delete
@@ -223,11 +216,22 @@ tinsert(ns.onLoad, function(root)
     db.neverRules, db.alwaysRules = {unpack(db.neverRules)}, {unpack(db.alwaysRules)} -- not the defaults' tables
     ns.resolveLists()
     if type(db.stats) ~= "table" then resetStats() end
-    -- once: older versions keyed a character by its first name alone ("Ku - Realm"); move that to the whole name
-    local s, key, first = db.stats, playerKey(), UnitName("player")
-    local old = first and first .. " - " .. (GetRealmName and GetRealmName() or "?")
-    if old and old ~= key and s.byChar[old] then
-        s.byChar[key], s.byChar[old] = (s.byChar[key] or 0) + s.byChar[old], nil
+    -- once: keys with the realm ("Ku Req - Realm", ns.REALM) join under the name, for every character
+    local s, key, first = db.stats, ns.charKey(), UnitName("player")
+    local function add(a, b) return (tonumber(a) or 0) + (tonumber(b) or 0) end
+    ns.rekey(s.byChar, ns.REALM, add)
+    for _, e in pairs(s.byItem) do
+        if type(e) == "table" then
+            ns.rekey(e.byChar, ns.REALM, function(a, b)
+                if type(a) ~= "table" or type(b) ~= "table" then return type(a) == "table" and a or b end
+                a.count, a.value = add(a.count, b.count), add(a.value, b.value)
+                return a
+            end)
+        end
+    end
+    -- and older versions keyed a character by its first name alone ("Ku - Realm"): moved to the whole name
+    if first and first ~= key and s.byChar[first] then
+        s.byChar[key], s.byChar[first] = add(s.byChar[key], s.byChar[first]), nil
     end
     -- items deleted before per-character counts: exact only while one character has deleted anything
     local only = next(s.byChar)
@@ -367,7 +371,7 @@ end
 local function record(item)
     local s = db.stats
     s.value, s.items, s.deletions = s.value + item.value, s.items + item.count, s.deletions + 1
-    local who = playerKey()
+    local who = ns.charKey()
     s.byChar[who] = (s.byChar[who] or 0) + item.value
     local e = s.byItem[item.id] or {value = 0, count = 0, byChar = {}}
     e.link, e.value, e.count = item.link, e.value + item.value, e.count + item.count

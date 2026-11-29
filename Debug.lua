@@ -26,6 +26,16 @@ local mapChecks = {
         local name, kind, _, _, _, _, _, id = GetInstanceInfo()
         return fmt("%s, %s, %s", shown(name), shown(kind), shown(id))
     end},
+    {"realm: names", function() -- Forever stopped telling the realm (2026-11): characters are keyed by name alone
+        local function call(f)
+            if not f then return "none" end
+            local ok, v = pcall(f)
+            if not ok then return "error" end
+            return (secret(v) or v == nil) and shown(v) or fmt("%q", tostring(v))
+        end
+        return fmt("GetRealmName %s, GetNormalizedRealmName %s, GetRealmID %s", call(GetRealmName),
+            call(GetNormalizedRealmName), call(GetRealmID))
+    end},
 }
 
 -- on death, 2 seconds later (the recap fills a moment after): did Kill stats see it, and what the recap hides

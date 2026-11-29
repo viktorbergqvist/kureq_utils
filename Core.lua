@@ -10,6 +10,32 @@ ns.defaults, ns.onLoad, ns.commands = {}, {}, {}
 function ns.say(msg, ...) print("|cff33ff99Kureq Utils|r: " .. fmt(msg, ...)) end
 function ns.trim(s) return (s or ""):match("^%s*(.-)%s*$") end
 
+-- Account-wide data is keyed by character: its whole name as the game shows it ("Ku Req"; UnitName gives only the
+-- first part). No realm: Forever stopped telling addons it (2026-11), so two same-named characters share one key.
+function ns.charKey()
+    local name = NameUtil and NameUtil.FormatUnitNameForDisplay and NameUtil.FormatUnitNameForDisplay("player")
+    if not name or (issecretvalue ~= nil and issecretvalue(name)) then name = UnitName("player") end
+    return name or "?"
+end
+ns.REALM = "^(.-) %- " -- the key characters had before: "Ku Req - Realm", the realm maybe "" (names have no " - ")
+-- Moves t's entries whose key matches pattern to the key it captures, add(into, from) joining one into an entry
+-- already there (it returns the joined value). Keys sort backwards, so the empty realm (the newest data) joins last.
+-- A join that errors leaves both entries as they were (add mustn't change them before it can fail).
+function ns.rekey(t, pattern, add)
+    if type(t) ~= "table" then return end
+    local old = {}
+    for k in pairs(t) do
+        if type(k) == "string" and k:match(pattern) then old[#old + 1] = k end
+    end
+    table.sort(old, function(a, b) return a > b end)
+    for _, k in ipairs(old) do
+        local key, v = k:match(pattern), t[k]
+        local ok, joined = true, v
+        if t[key] ~= nil then ok, joined = xpcall(function() return add(t[key], v) end, geterrorhandler()) end
+        if ok then t[key], t[k] = joined, nil end
+    end
+end
+
 -- Settings widgets ---------------------------------------------------------------------------
 
 local function addTooltip(frame, title, text)

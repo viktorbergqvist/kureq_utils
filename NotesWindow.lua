@@ -14,7 +14,10 @@ local MAIN_Y = -(PAD + TOP_H + GAP + TILE_H + GAP)
 local LIST_W, ROW_H = 320, 34
 local EDITOR_W = BW - 2 * PAD - LIST_W - GAP -- the pane right of the list
 
-local frame, body = St.Window("KureqNotesFrame", "Character Notes", W, H)
+local frame, outer = St.Window("KureqNotesFrame", "Character Notes", W, H)
+-- the Notes page; the Filtered chat page (NotesChatWindow.lua) is its sibling in outer, a page tab picks one
+local body = CreateFrame("Frame", nil, outer)
+body:SetAllPoints()
 local selected -- the key of the note shown on the right
 -- a note of yours on a player you only have guild notes on, not saved until something is written in it
 local draft
@@ -729,6 +732,7 @@ local BLOCK_TIPS = {
     guild = "Declines their guild invites.",
     trade = "Declines their trade requests and closes trades they open.",
     duel = "Declines their duels.",
+    chat = "Hides their chat. Read it on the Filtered chat page.",
 }
 local blockBoxes, lastBlock = {}, nil
 for _, b in ipairs(N.BLOCKS) do
@@ -921,6 +925,7 @@ N.open = ns.whenOn("notes", function(name)
         search:SetText("") -- so it shows in the list
         ratingFilter = "all"
     end
+    N.showPage("notes")
     if frame:IsShown() then
         refresh()
         showEditor()
@@ -929,10 +934,29 @@ N.open = ns.whenOn("notes", function(name)
     end
     if name then noteEdit:SetFocus() end
 end)
+-- Draws the open window again on the page it shows (the notes changed); nothing while it's closed
+function N.redraw()
+    if not frame:IsShown() then return end
+    refresh()
+    showEditor()
+end
 N.toggle = ns.whenOn("notes", function()
     if frame:IsShown() then frame:Hide() else N.open() end
 end)
 N.frame = frame
+
+-- Page tabs under the window: Notes, and Filtered chat (frame.chatPage, made by NotesChatWindow.lua, which loads later)
+N.ui = {frame = frame, outer = outer, notesPage = body}
+function N.showPage(page)
+    local chat = page == "chat" and frame.chatPage
+    body:SetShown(not chat)
+    if frame.chatPage then frame.chatPage:SetShown(chat and true or false) end
+    frame.notesTab:SetOn(not chat)
+    frame.chatTab:SetOn(chat and true or false)
+    if chat then chat.refresh() end
+end
+frame.notesTab = St.Tab(frame, "Notes", function() N.showPage("notes") end)
+frame.chatTab = St.Tab(frame, "Filtered chat", function() N.showPage("chat") end)
 
 -- Resizing: the list and the editor stretch on their anchors; this re-lays the tiles and what is as wide as the
 -- editor (categories, dungeons, the note, the guild's notes), then lays the shown note out again
@@ -964,4 +988,5 @@ ns.OnModuleChange("notes", function(on)
     StaticPopup_Hide("KUREQUTILS_DELETE_NOTE")
     StaticPopup_Hide("KUREQUTILS_DELETE_CATEGORY")
     StaticPopup_Hide("KUREQUTILS_REMOVE_DUNGEON")
+    StaticPopup_Hide("KUREQUTILS_CLEAR_FILTERED")
 end)

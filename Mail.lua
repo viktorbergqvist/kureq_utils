@@ -70,11 +70,12 @@ end
 -- the recipient as shown and as a key: spaces evened out ("Ku  Req" -> "Ku Req"); names are never split on spaces
 local function cleanName(to) return (trim(to):gsub("%s+", " ")) end
 local function realmKey(realm) return (realm or ""):gsub("[%s%-']", ""):lower() end
--- to is me ({name =, realm =}): the same whole name, and the same realm when one is typed ("Ku Req-Forever")
+-- to is me ({name =, realm =}): the same whole name, and the same realm when one is typed ("Ku Req-Forever") and
+-- the game tells yours (Forever doesn't: then the name decides)
 function M.isMe(to, me)
     if not me or ns.notes.key(to) ~= ns.notes.key(me.name or "") then return false end
     local realm = trim(to):match("%-(.+)$")
-    return not realm or realmKey(realm) == realmKey(me.realm)
+    return not realm or realmKey(me.realm) == "" or realmKey(realm) == realmKey(me.realm)
 end
 function M.me()
     return {name = ns.notes.unitName("player") or "", realm = GetRealmName and GetRealmName() or ""}

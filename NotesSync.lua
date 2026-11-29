@@ -400,7 +400,7 @@ local function take(rec, skey)
     rec.relay = not direct or nil
     store[pkey] = store[pkey] or {}
     store[pkey][akey] = rec
-    if N.frame and N.frame:IsShown() then N.open() end -- redraw the window
+    if N.frame and N.frame:IsShown() then N.redraw() end
 end
 
 local buffers = {} -- sender key -> {id, n, parts, at, gkey} of a chunked message coming in
